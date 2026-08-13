@@ -1,5 +1,4 @@
 # pip install "misaki[zh]"
-
 from kokoro import KPipeline
 from huggingface_hub import hf_hub_download, list_repo_files
 import soundfile as sf
@@ -26,7 +25,7 @@ generator = pipeline(text, voice=voice_path, speed=1, split_pattern=r'\n+')
 for i, (gs, ps, audio) in enumerate(generator):
     print(i)
     print(gs)   # graphemes
-    print(ps)   # phonemes — should be pinyin w/ tone digits, not English
+    print(ps)   # phonemes 
     sf.write(f'{i}.wav', audio, 24000)
 
 print("done")
