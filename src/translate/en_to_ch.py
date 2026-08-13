@@ -9,7 +9,7 @@ model = MarianMTModel.from_pretrained(model_name).to("cuda")
 
 sentence_list = [
     "Dear Sirs, please occupy your places.",
-    "Hello and welcome.",
+    "So, in order to meet budget this year, we will, in my opinion, have to start some cost-saving measures.",
 ]
 
 tagged = [">>cmn_Hant<< " + s for s in sentence_list]   # ← fold here
