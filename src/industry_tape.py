@@ -35,7 +35,7 @@ EN_VOICE = "am_eric"
 en_pipeline = KPipeline(lang_code="a")
 
 ZH_REPO = "hexgrad/Kokoro-82M-v1.1-zh"
-ZH_VOICE = "zf_001"
+ZH_VOICE = "zf_003"
 zh_pipeline = KPipeline(lang_code="z", repo_id=ZH_REPO)
 zh_voice_path = hf_hub_download(ZH_REPO, f"voices/{ZH_VOICE}.pt")
 

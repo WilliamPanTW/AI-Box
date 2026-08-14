@@ -4,7 +4,7 @@ from huggingface_hub import hf_hub_download, list_repo_files
 import soundfile as sf
 
 REPO = 'hexgrad/Kokoro-82M-v1.1-zh'
-VOICE = 'zf_001'          # zf_xxx = female, zm_xxx = male
+VOICE = 'zf_004'          # zf_xxx = female, zm_xxx = male
 
 # --- sanity check: what voices actually exist ---
 voices = [f.split('/')[-1][:-3] for f in list_repo_files(REPO) if f.startswith('voices/')]

@@ -1,5 +1,11 @@
 import os
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+# All models (Kokoro, MarianMT, Whisper) are already in the local HF cache.
+# Without this, huggingface_hub/transformers still try a network HEAD request
+# per file to check for updates, and hang through retries when there's no
+# internet route to huggingface.co. Offline mode skips straight to cache.
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
 import sys
 sys.stdout.reconfigure(encoding="utf-8")
@@ -28,6 +34,7 @@ TYPE_INTERVAL_MS = 15  # per-character delay for the left-to-right typing reveal
 POLL_INTERVAL_MS = 50  # how often the GUI checks for new pipeline events
 
 CARD_COLOR = "#2b2b2f"
+CARD_BORDER_COLOR = "#55555c"
 ORIGINAL_COLOR = "#f5f5f5"
 TRANSLATED_COLOR = "#9a9a9a"
 
@@ -230,13 +237,14 @@ class ChatWindow(ctk.CTk):
             self.status_label.configure(text="Silence")
 
     def _add_transcript(self, utterance_id, lang, text):
-        if self._row > 0:
-            separator = ctk.CTkFrame(self.scroll_frame, fg_color="#3a3a3a", height=1)
-            separator.grid(row=self._row, column=0, sticky="ew", padx=16, pady=4)
-            self._row += 1
-
-        card = ctk.CTkFrame(self.scroll_frame, fg_color=CARD_COLOR, corner_radius=14)
-        card.grid(row=self._row, column=0, sticky="ew", padx=6, pady=6)
+        card = ctk.CTkFrame(
+            self.scroll_frame,
+            fg_color=CARD_COLOR,
+            corner_radius=14,
+            border_width=2,
+            border_color=CARD_BORDER_COLOR,
+        )
+        card.grid(row=self._row, column=0, sticky="ew", padx=6, pady=8)
         card.grid_columnconfigure(0, weight=1)
         self._row += 1
 
