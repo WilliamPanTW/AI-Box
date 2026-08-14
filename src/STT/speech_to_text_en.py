@@ -2,7 +2,7 @@ import os
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 
 from faster_whisper import WhisperModel
-
+#15s output 
 model = WhisperModel("small.en", device="cuda", compute_type="int8")
 input="bussiness_trans.wav"
 
