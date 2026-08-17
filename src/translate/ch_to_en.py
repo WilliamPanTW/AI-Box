@@ -8,7 +8,7 @@ model = MarianMTModel.from_pretrained(model_name).to("cuda")
 
 sentence_list = [
     "各位先生，請就座。",
-    "你好，歡迎光臨。",
+    "但問題來了,精準判斷最佳時機,如果用固定時間間隔方式。",
 ]
 
 batch = tokenizer(sentence_list, return_tensors="pt", padding=True)

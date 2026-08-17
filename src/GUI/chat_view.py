@@ -62,7 +62,12 @@ def audio_worker(event_queue):
     pythoncom.CoInitializeEx(pythoncom.COINIT_MULTITHREADED)
 
     vad_model = load_silero_vad()
-    vad_iterator = VADIterator(vad_model, sampling_rate=VAD_SAMPLE_RATE)
+    vad_iterator = VADIterator(
+        vad_model, 
+        sampling_rate=VAD_SAMPLE_RATE,
+        min_silence_duration_ms=800,    # continuous silence time to end 
+        speech_pad_ms=500               # prevent cutting off 
+    )
 
     # Kokoro/Marian (both plain torch) must load before WhisperModel:
     # faster-whisper's ctranslate2 backend loads a bundled cuDNN that conflicts
@@ -94,17 +99,22 @@ def audio_worker(event_queue):
     utterance_ids = itertools.count(1)
 
     def translate(text, source_lang):
+        print(f"[DEBUG translate] in  ({source_lang}): {text!r}")
         if source_lang == "en":
             tagged = [">>cmn_Hant<< " + text]
             batch = en_zh_tokenizer(tagged, return_tensors="pt", padding=True)
             batch = {k: v.to("cuda") for k, v in batch.items()}
             generated = en_zh_model.generate(**batch, max_new_tokens=256)
-            return en_zh_tokenizer.batch_decode(generated, skip_special_tokens=True)[0]
+            result = en_zh_tokenizer.batch_decode(generated, skip_special_tokens=True)[0]
+            print(f"[DEBUG translate] out (zh): {result!r}")
+            return result
 
         batch = zh_en_tokenizer([text], return_tensors="pt", padding=True)
         batch = {k: v.to("cuda") for k, v in batch.items()}
         generated = zh_en_model.generate(**batch, max_new_tokens=256)
-        return zh_en_tokenizer.batch_decode(generated, skip_special_tokens=True)[0]
+        result = zh_en_tokenizer.batch_decode(generated, skip_special_tokens=True)[0]
+        print(f"[DEBUG translate] out (en): {result!r}")
+        return result
 
     def speak(text, source_lang):
         # output voice is the opposite language from what was spoken
@@ -122,6 +132,8 @@ def audio_worker(event_queue):
 
     def process_utterance(audio):
         segments, info = whisper_model.transcribe(audio, beam_size=5)
+        segments = list(segments)
+        print(f"[DEBUG whisper] segments: {[s.text for s in segments]!r}")
         text = "".join(seg.text for seg in segments).strip()
         if not text:
             return
@@ -185,12 +197,12 @@ def audio_worker(event_queue):
 class ChatWindow(ctk.CTk):
     def __init__(self):
         super().__init__()
-        self.title("Live Translator")
+        self.title("AI Box")
         self.geometry("460x760")
         self.minsize(360, 520)
 
         # the "cube": a tall scrollable log, message bubbles stack downward
-        self.scroll_frame = ctk.CTkScrollableFrame(self, label_text="Transcript")
+        self.scroll_frame = ctk.CTkScrollableFrame(self, label_text="Meeting Transcript")
         self.scroll_frame.pack(side="top", fill="both", expand=True, padx=10, pady=(10, 0))
         self.scroll_frame.grid_columnconfigure(0, weight=1)
         self._row = 0
