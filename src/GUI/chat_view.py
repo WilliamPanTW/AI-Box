@@ -15,12 +15,13 @@ import queue
 import threading
 
 import numpy as np
+import onnxruntime as ort
 import pythoncom
 import sounddevice as sd
 import customtkinter as ctk
 from scipy.signal import resample_poly
 from silero_vad import load_silero_vad, VADIterator
-from transformers import MarianMTModel, MarianTokenizer
+from transformers import MarianMTModel, MarianTokenizer, WhisperFeatureExtractor
 from kokoro import KPipeline
 from huggingface_hub import hf_hub_download
 
@@ -29,6 +30,12 @@ DEVICE_SAMPLE_RATE = 48000
 VAD_SAMPLE_RATE = 16000
 BLOCK_SIZE = 1536  # 32ms at 48kHz -> 512 samples at 16kHz
 TTS_SAMPLE_RATE = 24000
+
+# Smart Turn: decides whether a VAD-detected pause is the real end of the
+# utterance or just a mid-sentence/filler-word pause. See D:/AI-Box/turn/.
+SMART_TURN_REPO_ID = "pipecat-ai/smart-turn-v3"
+SMART_TURN_ONNX_FILENAME = "smart-turn-v3.2-cpu.onnx"
+SMART_TURN_CHUNK_SECONDS = 8
 
 TYPE_INTERVAL_MS = 15  # per-character delay for the left-to-right typing reveal
 POLL_INTERVAL_MS = 50  # how often the GUI checks for new pipeline events
@@ -52,6 +59,45 @@ class PipelineEvent:
         self.text = text
 
 
+def build_smart_turn_session(onnx_path):
+    so = ort.SessionOptions()
+    so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    so.inter_op_num_threads = 1
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    return ort.InferenceSession(onnx_path, sess_options=so)
+
+
+def truncate_or_pad(audio_array, n_seconds=SMART_TURN_CHUNK_SECONDS, sample_rate=VAD_SAMPLE_RATE):
+    """Keep the last n_seconds; left-pad with zeros if shorter."""
+    max_samples = n_seconds * sample_rate
+    if len(audio_array) > max_samples:
+        return audio_array[-max_samples:]
+    if len(audio_array) < max_samples:
+        return np.pad(audio_array, (max_samples - len(audio_array), 0))
+    return audio_array
+
+
+def is_turn_complete(feature_extractor, session, audio_array):
+    """True if Smart Turn thinks this is the real end of the utterance,
+    False if it looks like a mid-sentence/filler-word pause."""
+    windowed = truncate_or_pad(audio_array)
+    inputs = feature_extractor(
+        windowed,
+        sampling_rate=VAD_SAMPLE_RATE,
+        return_tensors="np",
+        padding="max_length",
+        max_length=SMART_TURN_CHUNK_SECONDS * VAD_SAMPLE_RATE,
+        truncation=True,
+        do_normalize=True,
+    )
+    input_features = inputs.input_features.squeeze(0).astype(np.float32)
+    input_features = np.expand_dims(input_features, axis=0)
+
+    probability = session.run(None, {"input_features": input_features})[0][0].item()
+    print(f"[DEBUG smart_turn] probability={probability:.4f} buffered={len(audio_array) / VAD_SAMPLE_RATE:.2f}s")
+    return probability > 0.5
+
+
 def audio_worker(event_queue):
     """Mic capture -> Silero VAD -> Whisper (en/zh) -> MarianMT -> Kokoro TTS,
     same pipeline as industry_tape.py, pushing events into a queue for the GUI
@@ -63,11 +109,15 @@ def audio_worker(event_queue):
 
     vad_model = load_silero_vad()
     vad_iterator = VADIterator(
-        vad_model, 
+        vad_model,
         sampling_rate=VAD_SAMPLE_RATE,
-        min_silence_duration_ms=800,    # continuous silence time to end 
-        speech_pad_ms=500               # prevent cutting off 
+        min_silence_duration_ms=800,    # continuous silence time to end
+        speech_pad_ms=500               # prevent cutting off
     )
+
+    smart_turn_onnx_path = hf_hub_download(repo_id=SMART_TURN_REPO_ID, filename=SMART_TURN_ONNX_FILENAME)
+    smart_turn_feature_extractor = WhisperFeatureExtractor(chunk_length=SMART_TURN_CHUNK_SECONDS)
+    smart_turn_session = build_smart_turn_session(smart_turn_onnx_path)
 
     # Kokoro/Marian (both plain torch) must load before WhisperModel:
     # faster-whisper's ctranslate2 backend loads a bundled cuDNN that conflicts
@@ -161,7 +211,14 @@ def audio_worker(event_queue):
                 break
             process_utterance(audio)
 
+    # True while Smart Turn has ruled a VAD pause "incomplete" (e.g. a filler
+    # word or mid-sentence hesitation) - the next speech burst continues the
+    # same buffered utterance instead of starting a fresh one.
+    awaiting_continuation = False
+
     def callback(indata, frames, time, status):
+        nonlocal awaiting_continuation
+
         audio_16k = resample_poly(indata[:, 0], VAD_SAMPLE_RATE, DEVICE_SAMPLE_RATE).astype(np.float32)
 
         was_speaking = vad_iterator.triggered
@@ -169,16 +226,23 @@ def audio_worker(event_queue):
 
         if event and "start" in event:
             event_queue.put(PipelineEvent("speaking"))
-            speech_buffer.clear()
+            if not awaiting_continuation:
+                speech_buffer.clear()
             speech_buffer.append(audio_16k)
         elif was_speaking:
             speech_buffer.append(audio_16k)
 
         if event and "end" in event:
-            event_queue.put(PipelineEvent("silence"))
-            utterance = np.concatenate(speech_buffer)
-            speech_buffer.clear()
-            utterance_queue.put(utterance)
+            utterance = np.concatenate(speech_buffer) if speech_buffer else np.zeros(0, dtype=np.float32)
+
+            if is_turn_complete(smart_turn_feature_extractor, smart_turn_session, utterance):
+                event_queue.put(PipelineEvent("silence"))
+                speech_buffer.clear()
+                awaiting_continuation = False
+                utterance_queue.put(utterance)
+            else:
+                event_queue.put(PipelineEvent("pause"))
+                awaiting_continuation = True
 
     threading.Thread(target=transcribe_worker, daemon=True).start()
 
@@ -225,9 +289,11 @@ class ChatWindow(ctk.CTk):
             while True:
                 evt = self.event_queue.get_nowait()
                 if evt.kind == "speaking":
-                    self._set_status(speaking=True)
+                    self._set_status("speaking")
+                elif evt.kind == "pause":
+                    self._set_status("pause")
                 elif evt.kind == "silence":
-                    self._set_status(speaking=False)
+                    self._set_status("silence")
                 elif evt.kind == "transcript":
                     self._add_transcript(evt.utterance_id, evt.lang, evt.text)
                 elif evt.kind == "translation":
@@ -240,10 +306,13 @@ class ChatWindow(ctk.CTk):
             pass
         self.after(POLL_INTERVAL_MS, self._poll_events)
 
-    def _set_status(self, speaking):
-        if speaking:
+    def _set_status(self, state):
+        if state == "speaking":
             self.status_dot.configure(text_color="#3ddc61")
             self.status_label.configure(text="Speaking")
+        elif state == "pause":
+            self.status_dot.configure(text_color="#e0b23d")
+            self.status_label.configure(text="Pause")
         else:
             self.status_dot.configure(text_color="gray")
             self.status_label.configure(text="Silence")
