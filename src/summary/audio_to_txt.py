@@ -87,11 +87,11 @@ def append_transcript(original, translated):
         f.write("\n")
 
 
-def audio_worker():
+def audio_worker(stop_event=None):
     """Mic capture -> Silero VAD -> Whisper (en/zh) -> NLLB-200 -> Kokoro TTS,
     same pipeline as better_translate_gui.py but console-only (no Tkinter):
     every dialogue turn (original + translation) is appended to TRANSCRIPT_PATH
-    as it's produced."""
+    as it's produced. Runs until stop_event is set (or forever if omitted)."""
     vad_model = load_silero_vad()
     vad_iterator = VADIterator(
         vad_model,
@@ -230,7 +230,7 @@ def audio_worker():
         blocksize=BLOCK_SIZE,
         callback=callback,
     ):
-        while True:
+        while stop_event is None or not stop_event.is_set():
             sd.sleep(100)
 
 
