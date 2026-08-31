@@ -1,0 +1,38 @@
+# Requirements for src/industry_tape.py and src/GUI/*.py (better_translate_gui.py, chat_view.py)
+# Tested against Python 3.10 in the "xcx" conda env, CUDA 12.8, on Windows.
+#
+# torch/torchaudio need the CUDA 12.8 wheel index, so install those separately
+# BEFORE this file (pip won't otherwise pick the +cu128 build):
+#   pip install torch==2.8.0+cu128 torchaudio==2.8.0+cu128 --index-url https://download.pytorch.org/whl/cu128
+#
+# Then:
+#   pip install -r requirements.txt
+
+# --- core pipeline ---
+numpy==2.2.6
+scipy==1.15.3
+onnxruntime==1.23.2
+sounddevice==0.5.6
+requests==2.34.2
+huggingface_hub==1.28.0
+transformers==5.15.1
+silero-vad==6.2.1
+faster-whisper==1.2.1
+ctranslate2==4.8.1
+
+# --- GUI ---
+customtkinter==6.0.0
+pywin32==312          # provides `pythoncom`, required by src/GUI/*.py's audio_worker
+                       # (CoInitializeEx call needed for WASAPI stream activation
+                       # from a background thread once a CTk window exists)
+
+# --- Kokoro TTS + Chinese G2P (kokoro's `zh` pipeline pulls these in at import
+# time; without them audio_worker's background thread crashes silently before
+# it ever opens the mic stream, which looks exactly like "microphone not working") ---
+kokoro==0.9.4
+misaki==0.9.4
+ordered-set==4.1.0
+jieba==0.42.1
+cn2an==0.5.24
+pypinyin==0.55.0
+pypinyin-dict==0.9.0
