@@ -25,7 +25,7 @@ from transformers import MarianMTModel, MarianTokenizer, WhisperFeatureExtractor
 from kokoro import KPipeline
 from huggingface_hub import hf_hub_download
 
-DEVICE_ID = 17
+DEVICE_ID = 1
 DEVICE_SAMPLE_RATE = 48000
 VAD_SAMPLE_RATE = 16000
 BLOCK_SIZE = 1536  # 32ms at 48kHz -> 512 samples at 16kHz
